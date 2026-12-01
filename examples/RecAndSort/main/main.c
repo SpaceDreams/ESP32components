@@ -8,7 +8,7 @@ void SampleAudioTask(void *ArgPointer){
         sample_audio(ArgPointer);
         vTaskDelete(NULL);
 }
-
+uint32_t initsample = 0%(SAMPLE_RATE/16000);
 bool audio_callback(uint8_t* raw_buffer, size_t n_bytes, struct sampleArgs* Args)
 {
     /**
@@ -21,8 +21,12 @@ bool audio_callback(uint8_t* raw_buffer, size_t n_bytes, struct sampleArgs* Args
     * \param Args This contains the file name and the other stuff 
     */
     bool keep_reading_i2s = true;
-    // The I2S mic is 24 bit; so 
-    for (int i = 0; i < n_bytes; i+=3) {
+    // The I2S mic is 24 bit; so I have to increment by three bytes
+    // For the coqui recordings my model only takes 16000 Hz so I have to skip every 3rd sample; and I start at the remainder 
+    const uint32_t downsample = SAMPLE_RATE/MODEL_SAMPLE_RATE;
+    uint32_t prev_remainder = streameddata.remainder;
+    streameddata.remainder = (n_bytes/3)%downsample;
+    for (uint32_t i = 3*prev_remainder; i < n_bytes; i+=3*downsample) {
         uint32_t packed_data = 0;
         for (int j = 0; j<3; j++)
             packed_data |= (uint32_t)raw_buffer[i+j]<<(8*j+8);// Added a byte here to easily perform sign extension later
@@ -42,9 +46,9 @@ bool audio_callback(uint8_t* raw_buffer, size_t n_bytes, struct sampleArgs* Args
     if(!atomic_load(&streameddata.CompletedSaving)){
         FILE* f = Args->rec_file;
         size_t dumvar = n_bytes;
-        bool completedsaving = true; //The file hasn't been created yet so the initial value is false.
-        if((streameddata.rec_samples+dumvar/3) > TOTSAMPLES){
-            dumvar = (TOTSAMPLES - streameddata.rec_samples)*3;
+        bool completedsaving = false;
+        if((streameddata.rec_samples+dumvar/3) > SAMPLE_RATE*REC_TIME){
+            dumvar = (SAMPLE_RATE*REC_TIME - streameddata.rec_samples)*3;
             atomic_store(&streameddata.CompletedSaving, true);
             completedsaving = true;// Done saving
         }
@@ -67,7 +71,8 @@ bool microphone_start(uint32_t n_samples, struct sampleArgs * myArgs)
     streameddata.buf_select = 0;
     streameddata.buf_count = 0;
     streameddata.n_samples = n_samples;
-    atomic_store(&streameddata.CompletedSaving, false);
+    streameddata.remainder =0;
+    atomic_store(&streameddata.CompletedSaving, true);//The file hasn't been created yet, so to prevent writing to a NULL pointer set to true.
     file_closed = xSemaphoreCreateBinary();
     streameddata.buf_ready = xSemaphoreCreateBinary();
     if (streameddata.buf_ready == NULL || file_closed == NULL ) {
@@ -177,21 +182,20 @@ void app_main(){
         ESP_LOGI(TAG, "Completed Modeling");
         if(xSemaphoreTake(file_closed, portMAX_DELAY) != pdTRUE) ESP_LOGI(TAG, "Took too long to finish Shutting Down I2S");
         // Rename the dummy file; doing this helps prevent Ghost data from preallocating on the SD card. 
-        int length = snprintf(NULL, 0, "continuous_record_%ld_%ld_espdl.wav",boot_counter, iter_val);
+        int length = snprintf(NULL, 0, "coquiFrog_record_%ld_%ld_espdl.wav",boot_counter, iter_val);
         char *wavfilename = (char *)malloc((length + 1)* sizeof(char));//<--- malloc is used!
-        snprintf(wavfilename, length + 1, "continuous_record_%ld_%ld_espdl.wav",boot_counter, iter_val);
+        snprintf(wavfilename, length + 1, "coquiFrog_record_%ld_%ld_espdl.wav",boot_counter, iter_val);
         rename_sdcard_file(dummyWAVfile,wavfilename);
         free(wavfilename);//<--- Anytime malloc is used I have to free it if it's not used again.
 
         // Create the filename for the predictions
-        length = snprintf(NULL, 0, "inference_logs_%ld_%ld_%ld_espdl.txt",boot_counter, iter_val,highpoints);
-        FILE* inference_logs = init_file("inference_logs_%ld_%ld_%ld_espdl.txt",boot_counter, iter_val,highpoints);
+        FILE* inference_logs = init_file("coquiFrog_logs_%ld_%ld_%ld_espdl.txt",boot_counter, iter_val,highpoints);
         // save the predictions as a csv file
         fprintf(inference_logs,"%s\n",csv_header);
         for (int i = 0; i<TOT_CLASSIFICATIONS; i++)
         {
             fprintf(inference_logs,"%ld",
-                    (uint32_t)(i*WINDOWSTRIDE + WINDOWSAMPLES)/(INIT_AUDIO_SAMPLE_RATE/1000));
+                    (uint32_t)(i*WINDOWSTRIDE + WINDOWSAMPLES)/(MODEL_SAMPLE_RATE/1000));
             for (size_t ix = 0; ix < CLASSIFIER_LABEL_COUNT; ix++)
                 fprintf(inference_logs, ", %f", classification_results[i][ix]);
             fprintf(inference_logs, "\n");

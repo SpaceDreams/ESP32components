@@ -145,7 +145,7 @@ bool rename_sdcard_file(const char *old_filename,const char *new_filename){
     if (rename(old_filepath, new_filepath) == 0)
             ESP_LOGI(TAG,"File successfully renamed to %s", new_filepath);
     else 
-        ESP_LOGE(TAG,"Error renaming file");
+        ESP_LOGE(TAG,"Error renaming file, verify filename doesn't exist.");
     free(old_filepath);
     free(new_filepath);
     return true;

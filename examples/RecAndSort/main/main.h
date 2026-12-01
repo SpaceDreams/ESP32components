@@ -10,7 +10,8 @@
 #define FRAME_LENGTH        20 //[ms] in milliseconds
 #define FRAME_SHIFT         10 //[ms]
 #define SAMPLE_RATE         48000
-#define WINDOWSAMPLES      SAMPLE_RATE // This is set by the model
+#define MODEL_SAMPLE_RATE  16000
+#define WINDOWSAMPLES      MODEL_SAMPLE_RATE // This is set by the model
 #define WINDOWSTRIDE        (WINDOWSAMPLES/4) //The minimum number is (frame_length*Sample_Rate)
 
 // Fbank Configuration:
@@ -30,7 +31,7 @@
 
 // Saving data:
 #define REC_TIME            60 // seconds
-#define TOTSAMPLES          (REC_TIME*SAMPLE_RATE)
+#define TOTSAMPLES          (REC_TIME*MODEL_SAMPLE_RATE)//Normally this is sample rate but I have to adjust for the model.
 #define TOT_CLASSIFICATIONS    (TOTSAMPLES - WINDOWSAMPLES)/(WINDOWSTRIDE) + 1
 
 // This file will creates a task which reads and saves I2S data. 
@@ -46,6 +47,7 @@ typedef struct { // To save space this buffer takes bytes; this way the 3 byte m
     volatile atomic_uint_fast32_t  swapped_buffers_count; // Increments every time data is written
     uint32_t rec_samples;
     volatile atomic_bool CompletedSaving;
+    uint32_t remainder;//Used for downsampling
 } record_struct;
 record_struct streameddata;
 SemaphoreHandle_t file_closed;
